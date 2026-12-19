@@ -2,10 +2,13 @@ import { bytes, percent, rate, ratio, temperature, time, uptime } from './format
 
 const byId = (id) => document.getElementById(id);
 
-function text(id, value) {
-  const element = byId(id);
+function setText(element, value) {
   const next = value ?? '—';
   if (element.textContent !== next) element.textContent = next;
+}
+
+function text(id, value) {
+  setText(byId(id), value);
 }
 
 function element(tag, content, className) {
@@ -61,18 +64,30 @@ function renderCompute(snapshot) {
   if (physical !== null) topology.push(`${physical} physical cores`);
   text('cores-detail', topology.join(' · '));
 
-  const cores = logical.map((value, index) => {
-    const core = element('div', undefined, 'core');
-    const name = `CPU ${index}`;
-    const meter = element('progress');
-    meter.max = 100;
-    meter.value = value ?? 0;
+  const cores = byId('cores');
+  if (cores.childElementCount !== logical.length || !cores.firstElementChild?.classList.contains('core')) {
+    if (logical.length) {
+      const fragment = document.createDocumentFragment();
+      for (let index = 0; index < logical.length; index += 1) {
+        const core = element('div', undefined, 'core');
+        const name = `CPU ${index}`;
+        const meter = element('progress');
+        meter.max = 100;
+        meter.setAttribute('aria-label', name);
+        core.append(element('span', name), element('strong'), meter);
+        fragment.append(core);
+      }
+      cores.replaceChildren(fragment);
+    } else if (!cores.firstElementChild?.classList.contains('empty')) {
+      cores.replaceChildren(element('p', 'CPU readings unavailable', 'empty'));
+    }
+  }
+  logical.forEach((value, index) => {
+    const [, reading, meter] = cores.children[index].children;
+    setText(reading, percent(value));
     meter.hidden = !Number.isFinite(value);
-    meter.setAttribute('aria-label', name);
-    core.append(element('span', name), element('strong', percent(value)), meter);
-    return core;
+    if (meter.value !== (value ?? 0)) meter.value = value ?? 0;
   });
-  byId('cores').replaceChildren(...(cores.length ? cores : [element('p', 'CPU readings unavailable', 'empty')]));
 
   const adapters = snapshot.gpus.map((gpu) => {
     const row = element('div', undefined, 'gpu-item');
@@ -89,20 +104,21 @@ function renderCompute(snapshot) {
 }
 
 function rows(id, items, columns, emptyText, getCells) {
-  const fragment = document.createDocumentFragment();
-  for (const item of items) {
-    const row = element('tr');
-    for (const value of getCells(item)) row.append(element('td', value));
-    fragment.append(row);
-  }
+  const table = byId(id);
+  const hasPlaceholder = table.rows[0]?.cells[0]?.colSpan > 1;
   if (!items.length) {
-    const row = element('tr');
-    const cell = element('td', emptyText);
+    if (!hasPlaceholder) table.replaceChildren();
+    const cell = table.rows[0]?.cells[0] ?? table.insertRow().insertCell();
     cell.colSpan = columns;
-    row.append(cell);
-    fragment.append(row);
+    setText(cell, emptyText);
+    return;
   }
-  byId(id).replaceChildren(fragment);
+  if (hasPlaceholder) table.deleteRow(0);
+  while (table.rows.length > items.length) table.deleteRow(-1);
+  items.forEach((item, index) => {
+    const row = table.rows[index] ?? table.insertRow();
+    getCells(item).forEach((value, column) => setText(row.cells[column] ?? row.insertCell(), value));
+  });
 }
 
 export function renderSnapshot(snapshot) {

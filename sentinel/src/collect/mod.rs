@@ -16,6 +16,7 @@ pub(crate) struct Collector {
     network: NetworkSampler,
     disks: Disks,
     components: Components,
+    gpus: gpu::GpuSampler,
 }
 
 impl Collector {
@@ -45,6 +46,7 @@ impl Collector {
             network: NetworkSampler::new(),
             disks: Disks::new(),
             components: Components::new(),
+            gpus: gpu::GpuSampler::new(),
         }
     }
 
@@ -110,7 +112,7 @@ impl Collector {
                     })
                 })
                 .collect(),
-            gpus: gpu::sample(),
+            gpus: self.gpus.sample(),
         }
     }
 }

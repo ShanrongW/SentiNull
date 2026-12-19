@@ -11,7 +11,7 @@ pub(crate) struct Snapshot<'a> {
     pub(crate) memory: Memory,
     pub(crate) storage: Vec<Volume>,
     pub(crate) network: Vec<Interface>,
-    pub(crate) gpus: Vec<Gpu>,
+    pub(crate) gpus: &'a [Gpu],
     pub(crate) sensors: Vec<Sensor>,
 }
 

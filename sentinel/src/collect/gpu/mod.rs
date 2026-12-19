@@ -1,9 +1,49 @@
-use std::process::Command;
+use std::{
+    process::Command,
+    time::{Duration, Instant},
+};
 
 use crate::snapshot::Gpu;
 
 #[cfg(target_os = "linux")]
 mod linux;
+mod probe;
+
+const REFRESH_INTERVAL: Duration = Duration::from_secs(10);
+const NVIDIA_TIMEOUT: Duration = Duration::from_secs(1);
+
+pub(super) struct GpuSampler {
+    nvidia: probe::Probe,
+    latest: Vec<Gpu>,
+    next_refresh: Instant,
+}
+
+impl GpuSampler {
+    pub(super) fn new() -> Self {
+        Self {
+            nvidia: probe::Probe::default(),
+            latest: Vec::new(),
+            next_refresh: Instant::now(),
+        }
+    }
+
+    pub(super) fn sample(&mut self) -> &[Gpu] {
+        self.nvidia.reap();
+        let now = Instant::now();
+        if now >= self.next_refresh {
+            self.next_refresh = now + REFRESH_INTERVAL;
+            let nvidia = nvidia_gpus(&mut self.nvidia);
+
+            #[cfg(target_os = "linux")]
+            let drm = linux::sample(std::path::Path::new("/sys/class/drm"), &nvidia);
+            #[cfg(not(target_os = "linux"))]
+            let drm = [];
+
+            self.latest = nvidia.into_iter().map(|(_, gpu)| gpu).chain(drm).collect();
+        }
+        &self.latest
+    }
+}
 
 #[derive(PartialEq)]
 struct PciAddress {
@@ -27,25 +67,15 @@ impl PciAddress {
     }
 }
 
-pub(crate) fn sample() -> Vec<Gpu> {
-    let nvidia = nvidia_gpus();
-
-    #[cfg(target_os = "linux")]
-    let drm = linux::sample(std::path::Path::new("/sys/class/drm"), &nvidia);
-    #[cfg(not(target_os = "linux"))]
-    let drm = [];
-
-    nvidia.into_iter().map(|(_, gpu)| gpu).chain(drm).collect()
-}
-
-fn nvidia_gpus() -> Vec<(Option<PciAddress>, Gpu)> {
-    let query = |program: &str| {
-        Command::new(program)
-            .args([
+fn nvidia_gpus(probe: &mut probe::Probe) -> Vec<(Option<PciAddress>, Gpu)> {
+    let mut query = |program: &str| {
+        probe.run(
+            Command::new(program).args([
                 "--query-gpu=pci.bus_id,name,utilization.gpu,memory.used,memory.total,temperature.gpu",
                 "--format=csv,noheader,nounits",
-            ])
-            .output()
+            ]),
+            NVIDIA_TIMEOUT,
+        )
     };
     let result = query("nvidia-smi");
     #[cfg(target_os = "linux")]
@@ -56,15 +86,11 @@ fn nvidia_gpus() -> Vec<(Option<PciAddress>, Gpu)> {
             Err(error)
         }
     });
-    let Ok(output) = result else {
+    let Ok(Some(output)) = result else {
         return Vec::new();
     };
 
-    if !output.status.success() {
-        return Vec::new();
-    }
-
-    String::from_utf8_lossy(&output.stdout)
+    String::from_utf8_lossy(&output)
         .lines()
         .filter_map(parse_nvidia_gpu)
         .collect()

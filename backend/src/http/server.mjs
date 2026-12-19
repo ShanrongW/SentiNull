@@ -36,7 +36,7 @@ export function createHttpServer(config, telemetry) {
         if (!Number.isInteger(windowSeconds) || windowSeconds < 30 || windowSeconds > 3600) {
           return json(response, 400, { error: 'window must be an integer from 30 to 3600 seconds' });
         }
-        return json(response, 200, telemetry.overview(windowSeconds));
+        return json(response, 200, telemetry.overview(windowSeconds, searchParams.get('after')));
       }
       if (pathname === '/api/v1/health') {
         const status = telemetry.status();

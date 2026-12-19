@@ -1,50 +1,79 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
-const RETRY_DELAY_MS = 5000;
+import { parseSnapshot } from './snapshot.mjs';
 
-function readSample(line) {
-  const sample = JSON.parse(line);
-  if (sample?.schema_version !== 1 || !Number.isFinite(Date.parse(sample.collected_at))
-      || !sample.host || !sample.cpu || !sample.memory?.ram
-      || !['storage', 'network', 'gpus', 'sensors'].every((key) => Array.isArray(sample[key]))) {
-    throw new Error('Unexpected collector snapshot format');
-  }
-  return sample;
-}
+const FORCE_STOP_AFTER_MS = 2000;
+const HAS_PROCESS_GROUPS = process.platform !== 'win32';
 
-export function startCollector(path, telemetry) {
-  let child;
+export function startCollector(path, telemetry, { sampleTimeoutMs = 10_000, retryDelayMs = 5000 } = {}) {
+  let stopChild;
   let retry;
   let stopped = false;
 
   function launch() {
-    telemetry.setPhase('running');
-    child = spawn(path, ['--json'], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+    const child = spawn(path, ['--json'], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+      detached: HAS_PROCESS_GROUPS,
+      windowsHide: true,
+    });
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
-    let invalidOutput = false;
-    lines.on('line', (line) => {
-      if (stopped || invalidOutput) return;
+    let stopping = false;
+    let forceStop;
+
+    function signalCollector(signal) {
+      if (!HAS_PROCESS_GROUPS || !child.pid) return child.kill(signal);
       try {
-        telemetry.record(readSample(line));
+        return process.kill(-child.pid, signal);
       } catch (error) {
-        invalidOutput = true;
-        telemetry.setPhase('retrying');
-        console.error(`Collector output error: ${error.message}`);
-        child.kill();
+        if (error.code !== 'ESRCH') console.error(`Collector signal error: ${error.message}`);
+        return false;
+      }
+    }
+
+    function terminate() {
+      if (stopping) return;
+      stopping = true;
+      clearTimeout(watchdog);
+      lines.close();
+      child.stdout.destroy();
+      if (signalCollector('SIGTERM')) {
+        forceStop = setTimeout(() => signalCollector('SIGKILL'), FORCE_STOP_AFTER_MS);
+      }
+    }
+
+    function restart(reason) {
+      console.error(reason);
+      telemetry.setPhase('retrying');
+      terminate();
+    }
+
+    const watchdog = setTimeout(() => restart('Collector stopped reporting samples'), sampleTimeoutMs);
+    stopChild = terminate;
+    lines.on('error', (error) => restart(`Collector stream error: ${error.message}`));
+    lines.on('line', (line) => {
+      if (stopping) return;
+      try {
+        telemetry.record(parseSnapshot(line));
+        watchdog.refresh();
+      } catch (error) {
+        restart(`Collector output error: ${error.message}`);
       }
     });
     child.on('error', (error) => {
-      console.error(`Cannot start collector at ${path}: ${error.message}`);
+      console.error(`Collector process error at ${path}: ${error.message}`);
     });
     child.once('close', (code, signal) => {
+      clearTimeout(watchdog);
+      clearTimeout(forceStop);
+      if (HAS_PROCESS_GROUPS && child.pid) signalCollector('SIGKILL');
       lines.close();
-      child = undefined;
+      stopChild = undefined;
       if (stopped) return;
 
       telemetry.setPhase('retrying');
-      console.error(`Collector exited (${signal ?? code ?? 'start failed'}). Retrying in 5 seconds.`);
-      retry = setTimeout(launch, RETRY_DELAY_MS);
+      console.error(`Collector exited (${signal ?? code ?? 'start failed'}). Retrying in ${retryDelayMs / 1000} seconds.`);
+      retry = setTimeout(launch, retryDelayMs);
     });
   }
 
@@ -53,11 +82,6 @@ export function startCollector(path, telemetry) {
     stopped = true;
     clearTimeout(retry);
     telemetry.setPhase('stopped');
-    if (!child) return;
-
-    const processToStop = child;
-    const timeout = setTimeout(() => processToStop.kill('SIGKILL'), 2000);
-    processToStop.once('close', () => clearTimeout(timeout));
-    processToStop.kill();
+    stopChild?.();
   };
 }

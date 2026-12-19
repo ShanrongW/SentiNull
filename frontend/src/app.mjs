@@ -21,6 +21,8 @@ let paused = false;
 let request = null;
 let timer;
 let lastSample;
+let cursor;
+let points = [];
 
 function showStatus(state) {
   if (status.dataset.state === state) return;
@@ -28,26 +30,43 @@ function showStatus(state) {
   status.textContent = labels[state];
 }
 
-async function refresh() {
+function stopPolling() {
   clearTimeout(timer);
   request?.abort();
+  request = null;
+}
+
+async function refresh() {
+  stopPolling();
+  if (paused || document.hidden) return;
   const controller = new AbortController();
   request = controller;
   const windowSeconds = Number(range.value);
+  const query = new URLSearchParams({ window: range.value });
+  if (cursor) query.set('after', cursor);
   try {
-    const response = await fetch(`/api/v1/overview?window=${windowSeconds}`, {
+    const response = await fetch(`/api/v1/overview?${query}`, {
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const { status: state, snapshot, history } = await response.json();
+    const update = await response.json();
     if (request !== controller) return;
 
-    showStatus(state);
-    if (snapshot && snapshot.collected_at !== lastSample) {
-      renderSnapshot(snapshot);
-      lastSample = snapshot.collected_at;
+    showStatus(update.status);
+    if (update.snapshot && update.cursor !== lastSample) {
+      renderSnapshot(update.snapshot);
+      lastSample = update.cursor;
     }
-    chart.show(history, windowSeconds);
+    if (update.reset) {
+      points = update.history;
+    } else if (update.history.length) {
+      points.push(...update.history);
+      let expired = 0;
+      while (points[expired]?.elapsed_ms < update.history_start) expired += 1;
+      if (expired) points.splice(0, expired);
+    }
+    if (update.reset || update.history.length) chart.show(points, windowSeconds);
+    cursor = update.cursor;
   } catch {
     if (request === controller) showStatus('disconnected');
   } finally {
@@ -64,16 +83,18 @@ pause.addEventListener('click', () => {
   pauseLabel.textContent = paused ? 'Resume' : 'Pause';
   range.disabled = paused;
   if (paused) {
-    clearTimeout(timer);
-    request?.abort();
-    request = null;
+    stopPolling();
     showStatus('paused');
   } else {
     showStatus('starting');
     refresh();
   }
 });
-range.addEventListener('change', refresh);
+range.addEventListener('change', () => {
+  cursor = undefined;
+  refresh();
+});
+document.addEventListener('visibilitychange', refresh);
 
 for (const button of document.querySelectorAll('[data-series]')) {
   button.addEventListener('click', () => chart.toggle(button.dataset.series, button));

@@ -1,4 +1,4 @@
-import { percent, time } from './format.mjs';
+import { percent, time, uptime } from './format.mjs';
 
 const series = [
   { key: 'cpu', label: 'CPU', color: '#70e4c3' },
@@ -17,9 +17,12 @@ export function createChart(canvas, empty) {
     const scale = window.devicePixelRatio || 1;
     if (width < 80 || height < 70) return;
 
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
+    const pixelWidth = Math.round(width * scale);
+    const pixelHeight = Math.round(height * scale);
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
     context.setTransform(scale, 0, 0, scale, 0, 0);
+    context.clearRect(0, 0, width, height);
     context.font = '11px monospace';
     context.lineWidth = 1;
 
@@ -52,17 +55,16 @@ export function createChart(canvas, empty) {
     if (!points.length) return;
 
     const latest = points.at(-1);
-    const duration = Math.max(30_000, latest.timestamp - points[0].timestamp);
+    const duration = Math.max(30_000, latest.elapsed_ms - points[0].elapsed_ms);
     const span = Math.min(windowSeconds * 1000, duration);
-    const start = latest.timestamp - span;
-    const end = latest.timestamp;
-    const x = (timestamp) => left + (right - left) * (timestamp - start) / span;
+    const start = latest.elapsed_ms - span;
+    const x = (elapsed) => left + (right - left) * (elapsed - start) / span;
 
     context.textBaseline = 'top';
     context.textAlign = 'left';
-    context.fillText(time(start), left, bottom + 9);
+    context.fillText(`${uptime(Math.round(span / 1000))} ago`, left, bottom + 9);
     context.textAlign = 'right';
-    context.fillText(time(end), right, bottom + 9);
+    context.fillText(time(latest.timestamp), right, bottom + 9);
 
     if (hasValues) {
       canvas.setAttribute('aria-label', `Utilization history. Latest values: ${visible.map(({ key, label }) => `${label} ${latest[key] === null ? 'unavailable' : percent(latest[key])}`).join(', ')}.`);
@@ -80,15 +82,15 @@ export function createChart(canvas, empty) {
           previous = null;
           continue;
         }
-        const px = x(point.timestamp);
+        const px = x(point.elapsed_ms);
         const py = y(point[key]);
-        if (previous === null || point.timestamp - previous > 10_000) {
+        if (previous === null || point.elapsed_ms - previous > 10_000) {
           context.moveTo(px, py);
           context.fillRect(px - 1.5, py - 1.5, 3, 3);
         } else {
           context.lineTo(px, py);
         }
-        previous = point.timestamp;
+        previous = point.elapsed_ms;
       }
       context.stroke();
     }

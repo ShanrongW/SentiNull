@@ -23,9 +23,9 @@ The server binds to the local machine. It keeps recent chart history in memory a
 | `SENTINULL_HISTORY_SIZE` | `1800` | Maximum chart samples to retain, from 1 to 10,000. The default holds about an hour at a two-second interval. |
 | `SENTINULL_COLLECTOR` | `sentinel/target/release/sentinel` | Path to an alternate collector binary. On Windows, the default ends in `.exe`. Relative overrides use the server's working directory. |
 
-If the dashboard shows **Collector offline**, check the server terminal for the error and verify that the collector binary exists. The backend retries five seconds after the collector exits. The dashboard keeps the last reading visible during interruptions and labels it as stale or disconnected.
+If the dashboard shows **Collector offline**, check the server terminal and verify that the collector binary exists. The backend stops the collector after ten seconds without a valid sample and retries five seconds after it exits. The dashboard keeps the last reading visible during interruptions and labels it as stale or disconnected. A hidden browser tab stops polling and catches up when you return.
 
-For NVIDIA readings, install the vendor driver and make `nvidia-smi` available on `PATH`. The collector also checks the standard WSL NVIDIA path when it cannot find `nvidia-smi` on `PATH`. Linux can report GPU metrics from DRM and Wi-Fi interfaces from sysfs when those interfaces are available. Individual readings appear as dashes when the collector cannot obtain them.
+For NVIDIA readings, install the vendor driver and make `nvidia-smi` available on `PATH`. The collector also checks the standard WSL NVIDIA path when it cannot find `nvidia-smi` on `PATH`. Linux can report GPU metrics from DRM and Wi-Fi interfaces from sysfs when those interfaces are available. The collector refreshes GPU readings about every ten seconds and gives each NVIDIA query one second to finish. Other readings update about every two seconds. Individual readings appear as dashes when the collector cannot obtain them.
 
 ## Run the Rust collector directly
 
@@ -53,8 +53,11 @@ All dashboard clients share the same sampler. The backend stores one complete sn
 
 `GET /api/v1/overview?window=300` returns the collector status, the latest snapshot, and history within the requested number of seconds. `window` defaults to 300 and accepts integers from 30 through 3600. `GET /api/v1/health` returns HTTP 200 while samples are current and 503 while the collector is starting, stale, or offline.
 
-## Run the Rust tests
+For subsequent polls of the same window, pass the returned `cursor` as the `after` parameter. If `reset` is false, append the returned history and discard points with an `elapsed_ms` below `history_start`. A null snapshot on a poll with `reset: false` means the previous snapshot is current. If `reset` is true, replace chart history with the returned points. Request the full window after changing its duration.
+
+## Run the tests
 
 ```sh
 cargo test --locked --manifest-path sentinel/Cargo.toml
+node --test --test-isolation=none backend/test/collector.test.mjs backend/test/history.test.mjs
 ```

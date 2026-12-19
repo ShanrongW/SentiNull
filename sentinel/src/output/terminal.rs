@@ -86,7 +86,7 @@ pub(crate) fn sample(out: &mut impl Write, snapshot: &Snapshot<'_>) -> io::Resul
     if snapshot.gpus.is_empty() {
         writeln!(out, "GPU: unavailable")?;
     }
-    for gpu in &snapshot.gpus {
+    for gpu in snapshot.gpus {
         let memory = match (gpu.memory_used, gpu.memory_total) {
             (Some(used), Some(total)) => {
                 format!("{:.2} / {:.2} GiB", used as f64 / GIB, total as f64 / GIB)
