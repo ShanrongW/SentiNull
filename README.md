@@ -4,12 +4,21 @@ SentiNull monitors the machine it runs on. The dashboard shows CPU and per-core 
 
 ## Run the dashboard
 
-Install Rust with Cargo and Node.js. The collector requires Rust 1.95 or later. The commands below were verified with Rust 1.98.1 and Node.js 24.21.0.
-
-From the repository root, build the collector, then start the server.
+After cloning the repo, open Bash and run these commands from the repository root.
 
 ```sh
-cargo build --release --locked --manifest-path sentinel/Cargo.toml
+./scripts/init.sh
+./scripts/run.sh
+```
+
+`scripts/init.sh` installs Rust with rustup if Cargo is missing. It installs Node.js 24 into the checkout if Node.js 22 or later is unavailable. Cargo downloads the locked dependencies and builds the collector. The backend and frontend have no npm dependencies.
+
+The Rust build needs a system compiler and linker. On Ubuntu or WSL, install `build-essential` if needed. On macOS, install the Xcode Command Line Tools. For native Windows monitoring, use Git Bash in a checkout on a Windows drive with the Visual Studio C++ Build Tools installed.
+
+If Rust 1.95 or later and Node.js are already installed, you can also build and start the app directly.
+
+```sh
+cargo build --release --locked --manifest-path sentinel/Cargo.toml --target-dir sentinel/target
 node backend/src/index.mjs
 ```
 
