@@ -9,7 +9,9 @@ const server = createHttpServer(config, telemetry);
 let stopCollector;
 
 server.listen(config.port, config.host, () => {
-  stopCollector = startCollector(config.collectorPath, telemetry);
+  const { path, args, sampleIntervalMs, kind } = config.collector;
+  if (kind === 'windows-host') console.log('Collecting Windows host metrics through WSL interop.');
+  stopCollector = startCollector(path, telemetry, { args, sampleIntervalMs });
   console.log(`SentiNull is running at http://${config.host}:${config.port}`);
 });
 

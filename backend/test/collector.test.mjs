@@ -108,3 +108,43 @@ exec sleep 30
   await delay(150);
   assert.equal((await readFile(heartbeat)).length, stoppedAt, 'a collector probe kept running after shutdown');
 });
+
+test('a request-driven collector waits for each response and stops on EOF', { skip }, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'sentinull-on-demand-'));
+  const path = join(directory, 'collector');
+  const requests = path + '.requests';
+  const closed = path + '.closed';
+  await writeFile(path + '.sample', JSON.stringify(snapshot()) + '\n');
+  await writeFile(path, `#!/bin/sh
+while IFS= read -r request; do
+  printf '.' >> "$0.requests"
+  while [ ! -f "$0.ready" ]; do sleep 0.02; done
+  cat "$0.sample"
+done
+printf 'closed' > "$0.closed"
+`, { mode: 0o700 });
+
+  const telemetry = createTelemetry(10);
+  const stop = startCollector(path, telemetry, { args: [], sampleIntervalMs: 25 });
+  t.after(async () => {
+    stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const length = async (file) => {
+    try {
+      return (await readFile(file)).length;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      return 0;
+    }
+  };
+
+  assert.ok(await waitFor(() => length(requests)));
+  await delay(100);
+  assert.equal(await length(requests), 1);
+  assert.equal(telemetry.overview(30).history.length, 0);
+  await writeFile(path + '.ready', '');
+  assert.ok(await waitFor(() => telemetry.overview(30).history.length >= 2));
+  stop();
+  assert.ok(await waitFor(() => length(closed)), 'collector should receive EOF on shutdown');
+});

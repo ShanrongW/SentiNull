@@ -6,20 +6,30 @@ import { parseSnapshot } from './snapshot.mjs';
 const FORCE_STOP_AFTER_MS = 2000;
 const HAS_PROCESS_GROUPS = process.platform !== 'win32';
 
-export function startCollector(path, telemetry, { sampleTimeoutMs = 10_000, retryDelayMs = 5000 } = {}) {
+export function startCollector(path, telemetry, {
+  args = ['--json'], sampleIntervalMs, sampleTimeoutMs = 10_000, retryDelayMs = 5000,
+} = {}) {
   let stopChild;
   let retry;
   let stopped = false;
 
   function launch() {
-    const child = spawn(path, ['--json'], {
-      stdio: ['ignore', 'pipe', 'inherit'],
+    const child = spawn(path, args, {
+      stdio: [sampleIntervalMs ? 'pipe' : 'ignore', 'pipe', 'inherit'],
       detached: HAS_PROCESS_GROUPS,
       windowsHide: true,
     });
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     let stopping = false;
     let forceStop;
+    let nextRequestAt;
+    let nextRequest;
+
+    function requestSample() {
+      if (stopping) return;
+      nextRequestAt = performance.now() + sampleIntervalMs;
+      child.stdin.write('\n');
+    }
 
     function signalCollector(signal) {
       if (!HAS_PROCESS_GROUPS || !child.pid) return child.kill(signal);
@@ -35,9 +45,13 @@ export function startCollector(path, telemetry, { sampleTimeoutMs = 10_000, retr
       if (stopping) return;
       stopping = true;
       clearTimeout(watchdog);
+      clearTimeout(nextRequest);
       lines.close();
       child.stdout.destroy();
-      if (signalCollector('SIGTERM')) {
+      if (sampleIntervalMs) {
+        child.stdin.end();
+        forceStop = setTimeout(() => signalCollector('SIGKILL'), FORCE_STOP_AFTER_MS);
+      } else if (signalCollector('SIGTERM')) {
         forceStop = setTimeout(() => signalCollector('SIGKILL'), FORCE_STOP_AFTER_MS);
       }
     }
@@ -50,12 +64,21 @@ export function startCollector(path, telemetry, { sampleTimeoutMs = 10_000, retr
 
     const watchdog = setTimeout(() => restart('Collector stopped reporting samples'), sampleTimeoutMs);
     stopChild = terminate;
+    if (sampleIntervalMs) {
+      child.once('spawn', requestSample);
+      child.stdin.on('error', (error) => {
+        if (!stopping) restart(`Collector input error: ${error.message}`);
+      });
+    }
     lines.on('error', (error) => restart(`Collector stream error: ${error.message}`));
     lines.on('line', (line) => {
       if (stopping) return;
       try {
         telemetry.record(parseSnapshot(line));
         watchdog.refresh();
+        if (sampleIntervalMs) {
+          nextRequest = setTimeout(requestSample, Math.max(0, nextRequestAt - performance.now()));
+        }
       } catch (error) {
         restart(`Collector output error: ${error.message}`);
       }
@@ -66,6 +89,7 @@ export function startCollector(path, telemetry, { sampleTimeoutMs = 10_000, retr
     child.once('close', (code, signal) => {
       clearTimeout(watchdog);
       clearTimeout(forceStop);
+      clearTimeout(nextRequest);
       if (HAS_PROCESS_GROUPS && child.pid) signalCollector('SIGKILL');
       lines.close();
       stopChild = undefined;

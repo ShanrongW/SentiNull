@@ -1,6 +1,6 @@
 # SentiNull
 
-SentiNull monitors the machine it runs on. The dashboard shows CPU and per-core load, RAM and swap, GPU usage and video memory, storage, network traffic, and temperature sensors. Available readings depend on the operating system, drivers, and hardware.
+SentiNull shows CPU and per-core load, RAM and swap, GPU usage and video memory, storage, network traffic, and temperature sensors. When the dashboard runs in WSL, it collects Windows host metrics by default. Available readings depend on the operating system, drivers, and hardware.
 
 ## Run the dashboard
 
@@ -24,13 +24,22 @@ node backend/src/index.mjs
 
 Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The first sample arrives after about two seconds. Choose a time range or toggle a chart series to inspect recent utilization. **Pause** freezes the browser display while the collector continues to run. Press Ctrl+C in the server terminal to stop the app.
 
+### Monitor Windows from WSL
+
+Run `./scripts/run.sh` in Ubuntu and check that **Host information** shows Windows. The backend uses Windows PowerShell through WSL interop for host CPU, RAM, pagefile, drives, and network. It uses the Windows NVIDIA driver for GPU utilization, memory, and temperature when `nvidia-smi.exe` is on the Windows PATH. Other graphics adapters can appear by name, with unavailable readings shown as dashes.
+
+If Windows interop is disabled, run `SENTINULL_SOURCE=local ./scripts/run.sh` to monitor Ubuntu instead.
+
+### Server settings
+
 The server binds to the local machine. It keeps recent chart history in memory and clears it when you restart the server. Rebuild the Rust binary after changing the collector, then restart the server.
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP port on `127.0.0.1`. |
 | `SENTINULL_HISTORY_SIZE` | `1800` | Maximum chart samples to retain, from 1 to 10,000. The default holds about an hour at a two-second interval. |
-| `SENTINULL_COLLECTOR` | `sentinel/target/release/sentinel` | Path to an alternate collector binary. On Windows, the default ends in `.exe`. Relative overrides use the server's working directory. |
+| `SENTINULL_SOURCE` | `auto` | Use the Windows host in WSL and the native Rust collector elsewhere. Set it to `local` to use the Rust collector in WSL. |
+| `SENTINULL_COLLECTOR` | Selected by `SENTINULL_SOURCE` | Path to a custom collector executable. This takes precedence over source selection. Relative paths use the server's working directory. |
 
 If the dashboard shows **Collector offline**, check the server terminal and verify that the collector binary exists. The backend stops the collector after ten seconds without a valid sample and retries five seconds after it exits. The dashboard keeps the last reading visible during interruptions and labels it as stale or disconnected. A hidden browser tab stops polling and catches up when you return.
 
@@ -55,6 +64,7 @@ Without `--once`, `--json` emits one JSON object per line. Each snapshot include
 | `sentinel/src/output/` | Render each snapshot as terminal text or newline-delimited JSON. |
 | `backend/src/telemetry/` | Manage one collector process and retain a fixed number of chart samples. |
 | `backend/src/http/` | Serve the JSON API and dashboard on the same origin. |
+| `scripts/windows/` | Collect Windows host metrics for a dashboard running in WSL. |
 | `frontend/src/` | Poll the API, render host readings, and draw utilization history. |
 | `frontend/styles/` | Style the dashboard and its responsive layout. |
 
@@ -67,6 +77,5 @@ For subsequent polls of the same window, pass the returned `cursor` as the `afte
 ## Run the tests
 
 ```sh
-cargo test --locked --manifest-path sentinel/Cargo.toml
-node --test --test-isolation=none backend/test/collector.test.mjs backend/test/history.test.mjs
+./scripts/test.sh
 ```
