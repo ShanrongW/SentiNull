@@ -22,7 +22,9 @@ cargo build --release --locked --manifest-path sentinel/Cargo.toml --target-dir 
 node backend/src/index.mjs
 ```
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The first sample arrives after about two seconds. Choose a time range or toggle a chart series to inspect recent utilization. **Pause** freezes the browser display while the collector continues to run. Press Ctrl+C in the server terminal to stop the app.
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000) for the hardware inventory. The overview loads processor and graphics models, installed memory, storage capacities, and operating system details once. Use the sidebar to open the live CPU, GPU, Memory, Storage, Network, or Sensors page.
+
+On CPU, GPU, and Memory, choose a time range to inspect utilization history. **Pause** freezes the live page while the collector continues to run. Press Ctrl+C in the server terminal to stop the app.
 
 ### Monitor Windows from WSL
 

@@ -1,14 +1,7 @@
 import { percent, time, uptime } from './format.mjs';
 
-const series = [
-  { key: 'cpu', label: 'CPU', color: '#70e4c3' },
-  { key: 'memory', label: 'Memory', color: '#b7a1ff' },
-  { key: 'gpu', label: 'GPU', color: '#f1bf77' },
-];
-
-export function createChart(canvas, empty) {
+export function createChart(canvas, empty, { key, label, color }) {
   const context = canvas.getContext('2d');
-  const enabled = new Set(series.map(({ key }) => key));
   let points = [];
   let windowSeconds = 300;
 
@@ -45,12 +38,11 @@ export function createChart(canvas, empty) {
       context.stroke();
     }
 
-    const visible = series.filter(({ key }) => enabled.has(key));
-    const hasValues = visible.some(({ key }) => points.some((point) => Number.isFinite(point[key])));
+    const hasValues = points.some((point) => Number.isFinite(point[key]));
     empty.hidden = hasValues;
     if (!hasValues) {
-      empty.textContent = !visible.length ? 'Select a series to plot' : points.length ? 'No readings for selected series' : 'Waiting for samples';
-      canvas.setAttribute('aria-label', `Utilization history. ${empty.textContent}.`);
+      empty.textContent = points.length ? 'No utilization readings available' : 'Waiting for samples';
+      canvas.setAttribute('aria-label', `${label} utilization history. ${empty.textContent}.`);
     }
     if (!points.length) return;
 
@@ -67,33 +59,32 @@ export function createChart(canvas, empty) {
     context.fillText(time(latest.timestamp), right, bottom + 9);
 
     if (hasValues) {
-      canvas.setAttribute('aria-label', `Utilization history. Latest values: ${visible.map(({ key, label }) => `${label} ${latest[key] === null ? 'unavailable' : percent(latest[key])}`).join(', ')}.`);
+      const value = Number.isFinite(latest[key]) ? percent(latest[key]) : 'unavailable';
+      canvas.setAttribute('aria-label', `${label} utilization history. Latest reading ${value}.`);
     }
 
-    for (const { key, color } of visible) {
-      let previous = null;
-      context.beginPath();
-      context.strokeStyle = color;
-      context.fillStyle = color;
-      context.lineWidth = 2;
+    let previous = null;
+    context.beginPath();
+    context.strokeStyle = color;
+    context.fillStyle = color;
+    context.lineWidth = 2;
 
-      for (const point of points) {
-        if (!Number.isFinite(point[key])) {
-          previous = null;
-          continue;
-        }
-        const px = x(point.elapsed_ms);
-        const py = y(point[key]);
-        if (previous === null || point.elapsed_ms - previous > 10_000) {
-          context.moveTo(px, py);
-          context.fillRect(px - 1.5, py - 1.5, 3, 3);
-        } else {
-          context.lineTo(px, py);
-        }
-        previous = point.elapsed_ms;
+    for (const point of points) {
+      if (!Number.isFinite(point[key])) {
+        previous = null;
+        continue;
       }
-      context.stroke();
+      const px = x(point.elapsed_ms);
+      const py = y(point[key]);
+      if (previous === null || point.elapsed_ms - previous > 10_000) {
+        context.moveTo(px, py);
+        context.fillRect(px - 1.5, py - 1.5, 3, 3);
+      } else {
+        context.lineTo(px, py);
+      }
+      previous = point.elapsed_ms;
     }
+    context.stroke();
   }
 
   new ResizeObserver(draw).observe(canvas);
@@ -101,12 +92,6 @@ export function createChart(canvas, empty) {
     show(history, seconds) {
       points = history;
       windowSeconds = seconds;
-      draw();
-    },
-    toggle(key, button) {
-      if (enabled.has(key)) enabled.delete(key);
-      else enabled.add(key);
-      button.setAttribute('aria-pressed', String(enabled.has(key)));
       draw();
     },
   };
